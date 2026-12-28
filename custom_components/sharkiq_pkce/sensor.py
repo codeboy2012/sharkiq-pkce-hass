@@ -20,7 +20,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
-from .helpers import supports_mop
+from .helpers import as_bool, supports_mop
 from .sharkiq_lib import OperatingModes, Properties, SharkIqVacuum
 
 OPERATING_MODE_NAMES = {
@@ -66,8 +66,10 @@ def _property(device: SharkIqVacuum, prop: Properties | str) -> Any:
 
 
 def _operating_mode(device: SharkIqVacuum) -> str | None:
-    """Return the readable operating mode, preferring charging as docked."""
-    if _property(device, Properties.CHARGING_STATUS):
+    """Return the readable operating mode, preferring docked status."""
+    if as_bool(_property(device, Properties.CHARGING_STATUS)) or as_bool(
+        _property(device, Properties.DOCKED_STATUS)
+    ):
         return "Docked"
     return _mode_name(_property(device, Properties.OPERATING_MODE))
 
@@ -97,20 +99,6 @@ def _robot_status_text(device: SharkIqVacuum) -> str | None:
 
 def _rssi_status_text(device: SharkIqVacuum) -> str | None:
     return _status_text(device, "GET_rssi_status", RSSI_STATUS_NAMES)
-
-
-def _recharge_status_text(device: SharkIqVacuum) -> str | None:
-    value = device.get_property_value("Recharge_Resume_Status")
-    if value is None or value == "":
-        return None
-    if isinstance(value, bool):
-        return "On" if value else "Off"
-    text = str(value).strip().lower()
-    if text in {"0", "false", "off", "no", "inactive"}:
-        return "Off"
-    if text in {"1", "true", "on", "yes", "active"}:
-        return "On"
-    return str(value)[:255]
 
 
 def _model(device: SharkIqVacuum) -> str | None:
@@ -479,20 +467,6 @@ OPTIONAL_SENSOR_SPECS: tuple[
             "Clean ratio",
             "mdi:percent-outline",
             _raw_text("GET_CleanRatio"),
-            None,
-            None,
-            None,
-            EntityCategory.DIAGNOSTIC,
-            True,
-        ),
-    ),
-    (
-        "GET_recharge_resume_status",
-        (
-            "recharge_resume_status",
-            "Recharge and resume status",
-            "mdi:battery-sync-outline",
-            _recharge_status_text,
             None,
             None,
             None,
