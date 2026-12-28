@@ -75,23 +75,6 @@ def _matching_device_serials(hass: HomeAssistant, entity_id: str) -> set[str]:
     return serials
 
 
-def _shadow_debug(device: Any) -> dict[str, Any]:
-    """Return shadow keys and desired values to check writable names."""
-    raw = getattr(device, "_raw", {}) or {}
-    shadow = raw.get("shadow", {}) or {}
-    properties = shadow.get("properties", {}) or {}
-    reported = properties.get("reported", {}) or {}
-    desired = properties.get("desired", {}) or {}
-    telemetry = raw.get("telemetry", {}) or {}
-    return _safe_json(
-        {
-            "reported_keys": sorted(reported),
-            "desired": desired,
-            "telemetry_keys": sorted(telemetry),
-        }
-    )
-
-
 async def _async_get_device_data(
     hass: HomeAssistant, include_files: bool, file_names: list[str]
 ) -> dict[str, Any]:
@@ -138,7 +121,6 @@ async def _async_get_device_data(
                     getattr(device, "property_files", []) or []
                 ),
                 "properties": _safe_json(device.properties_full),
-                "shadow_debug": _shadow_debug(device),
             }
             if include_files and isinstance(device, SkegoxDevice):
                 api = coordinator.skegox_api
