@@ -12,6 +12,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_REGION, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -166,6 +167,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: SharkIqConfigEntry) -> b
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: SharkIqConfigEntry, device_entry: DeviceEntry
+) -> bool:
+    """Allow removing devices no longer returned by either backend."""
+    coordinator = entry.runtime_data
+    identifiers = {identifier for domain, identifier in device_entry.identifiers if domain == DOMAIN}
+    return not any(identifier in coordinator.shark_vacs for identifier in identifiers)
 
 
 async def _async_disconnect_or_timeout(coordinator: SharkIqUpdateCoordinator) -> None:
