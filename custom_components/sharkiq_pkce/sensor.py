@@ -1,8 +1,8 @@
-"""Battery sensor for Shark IQ (PKCE) vacuums."""
+"""Sensors for Shark IQ (PKCE) vacuums."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -10,15 +10,59 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE
-from homeassistant.core import HomeAssistant
+from homeassistant.const import PERCENTAGE, SIGNAL_STRENGTH_DECIBELS_MILLIWATT
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
-from .sharkiq_lib import Properties, SharkIqVacuum
+from .sharkiq_lib import OperatingModes, Properties, SharkIqVacuum
+
+OPERATING_MODE_NAMES = {
+    OperatingModes.STOP: "Stopped",
+    OperatingModes.PAUSE: "Paused",
+    OperatingModes.START: "Cleaning",
+    OperatingModes.RETURN: "Returning",
+    OperatingModes.EXPLORE: "Exploring",
+    OperatingModes.MOP: "Mopping",
+    OperatingModes.VACCUM_AND_MOP: "Vacuum and mopping",
+}
+
+
+def _as_int(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _mode_name(value: Any) -> str | None:
+    if value is None:
+        return None
+    code = _as_int(value)
+    if code is None:
+        return str(value)
+    return OPERATING_MODE_NAMES.get(code, str(code))
+
+
+def _property(device: SharkIqVacuum, prop: Properties) -> Any:
+    return device.get_property_value(prop)
+
+
+def _model(device: SharkIqVacuum) -> str | None:
+    return device.vac_model_number or device.oem_model_number or None
+
+
+def _cleaning_statistics(device: SharkIqVacuum) -> str | None:
+    value = _property(device, Properties.CLEANING_STATISTICS)
+    if value is None:
+        return None
+    text = str(value)
+    return text[:255]
 
 
 async def async_setup_entry(
@@ -26,10 +70,14 @@ async def async_setup_entry(
     config_entry: SharkIqConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Shark IQ battery sensors for a config entry."""
+    """Set up Shark IQ sensors for a config entry."""
     coordinator = config_entry.runtime_data
     devices: Iterable[SharkIqVacuum] = coordinator.shark_vacs.values()
-    async_add_entities([SharkBatterySensor(d, coordinator) for d in devices])
+    entities: list[SensorEntity] = []
+    for device in devices:
+        entities.append(SharkBatterySensor(device, coordinator))
+        entities.extend(SharkPropertySensor(device, coordinator, spec) for spec in SENSOR_SPECS)
+    async_add_entities(entities)
 
 
 class SharkBatterySensor(CoordinatorEntity[SharkIqUpdateCoordinator], SensorEntity):
@@ -51,21 +99,15 @@ class SharkBatterySensor(CoordinatorEntity[SharkIqUpdateCoordinator], SensorEnti
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, sharkiq.serial_number)},
             manufacturer=SHARK,
-            model=self.model,
+            model=_model(sharkiq),
             name=sharkiq.name,
+            serial_number=sharkiq.serial_number,
             sw_version=sharkiq.get_property_value(Properties.ROBOT_FIRMWARE_VERSION),
         )
 
     @property
-    def model(self) -> str:
-        """Return the vacuum model number."""
-        if self.sharkiq.vac_model_number:
-            return self.sharkiq.vac_model_number
-        return self.sharkiq.oem_model_number
-
-    @property
     def available(self) -> bool:
-        """Return True if the last update was successful and the vacuum is online."""
+        """Return True if the last update succeeded and the vacuum is online."""
         return self.coordinator.last_update_success and self.coordinator.device_is_online(
             self.sharkiq.serial_number
         )
@@ -73,10 +115,151 @@ class SharkBatterySensor(CoordinatorEntity[SharkIqUpdateCoordinator], SensorEnti
     @property
     def native_value(self) -> int | None:
         """Return the current battery level."""
-        value: Any = self.sharkiq.get_property_value(Properties.BATTERY_CAPACITY)
-        if value is None:
-            return None
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return _as_int(self.sharkiq.get_property_value(Properties.BATTERY_CAPACITY))
+
+
+class SharkPropertySensor(CoordinatorEntity[SharkIqUpdateCoordinator], SensorEntity):
+    """Sensor backed by one Shark device property."""
+
+    def __init__(
+        self,
+        sharkiq: SharkIqVacuum,
+        coordinator: SharkIqUpdateCoordinator,
+        spec: tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, Any, Any, Any, bool],
+    ) -> None:
+        """Create a property sensor."""
+        super().__init__(coordinator)
+        self.sharkiq = sharkiq
+        key, name, icon, value_fn, device_class, unit, state_class, entity_category, enabled = spec
+        self._value_fn = value_fn
+        self._attr_unique_id = f"{sharkiq.serial_number}_{key}"
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_device_class = device_class
+        self._attr_native_unit_of_measurement = unit
+        self._attr_state_class = state_class
+        self._attr_entity_category = entity_category
+        self._attr_entity_registry_enabled_default = enabled
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, sharkiq.serial_number)},
+            manufacturer=SHARK,
+            model=_model(sharkiq),
+            name=sharkiq.name,
+            serial_number=sharkiq.serial_number,
+            sw_version=sharkiq.get_property_value(Properties.ROBOT_FIRMWARE_VERSION),
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return True if the last update succeeded and the vacuum is online."""
+        return self.coordinator.last_update_success and self.coordinator.device_is_online(
+            self.sharkiq.serial_number
+        )
+
+    @property
+    def native_value(self) -> Any:
+        """Return the current property value."""
+        return self._value_fn(self.sharkiq)
+
+
+SENSOR_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, Any, Any, Any, bool], ...] = (
+    (
+        "operating_mode",
+        "Operating mode",
+        "mdi:robot-vacuum",
+        lambda d: _mode_name(_property(d, Properties.OPERATING_MODE)),
+        None,
+        None,
+        None,
+        None,
+        True,
+    ),
+    (
+        "error_code",
+        "Error code",
+        "mdi:alert-circle-outline",
+        lambda d: _as_int(_property(d, Properties.ERROR_CODE)),
+        None,
+        None,
+        None,
+        EntityCategory.DIAGNOSTIC,
+        True,
+    ),
+    (
+        "error_message",
+        "Error message",
+        "mdi:alert-circle-outline",
+        lambda d: d.error_text,
+        None,
+        None,
+        None,
+        EntityCategory.DIAGNOSTIC,
+        True,
+    ),
+    (
+        "wifi_signal",
+        "Wi-Fi signal",
+        "mdi:wifi",
+        lambda d: _as_int(_property(d, Properties.RSSI)),
+        SensorDeviceClass.SIGNAL_STRENGTH,
+        SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        SensorStateClass.MEASUREMENT,
+        EntityCategory.DIAGNOSTIC,
+        True,
+    ),
+    (
+        "firmware_version",
+        "Firmware version",
+        "mdi:chip",
+        lambda d: _property(d, Properties.ROBOT_FIRMWARE_VERSION),
+        None,
+        None,
+        None,
+        EntityCategory.DIAGNOSTIC,
+        True,
+    ),
+    (
+        "model",
+        "Model",
+        "mdi:information-outline",
+        _model,
+        None,
+        None,
+        None,
+        EntityCategory.DIAGNOSTIC,
+        True,
+    ),
+    (
+        "serial_number",
+        "Serial number",
+        "mdi:barcode",
+        lambda d: d.serial_number,
+        None,
+        None,
+        None,
+        EntityCategory.DIAGNOSTIC,
+        True,
+    ),
+    (
+        "nav_module_firmware",
+        "Navigation firmware",
+        "mdi:chip",
+        lambda d: _property(d, Properties.NAV_MODULE_FW_VERSION),
+        None,
+        None,
+        None,
+        EntityCategory.DIAGNOSTIC,
+        True,
+    ),
+    (
+        "cleaning_statistics",
+        "Cleaning statistics",
+        "mdi:chart-bar",
+        _cleaning_statistics,
+        None,
+        None,
+        None,
+        EntityCategory.DIAGNOSTIC,
+        False,
+    ),
+)

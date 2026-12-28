@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from homeassistant.components.vacuum import (
+    Segment,
     StateVacuumEntity,
     VacuumActivity,
     VacuumEntityFeature,
@@ -37,6 +38,9 @@ ATTR_ERROR_CODE = "last_error_code"
 ATTR_ERROR_MSG = "last_error_message"
 ATTR_LOW_LIGHT = "low_light"
 ATTR_RECHARGE_RESUME = "recharge_and_resume"
+ATTR_DIAGNOSTIC_OEM_MODEL = "oem_model"
+ATTR_DIAGNOSTIC_PROPERTIES_COUNT = "properties_count"
+ATTR_DIAGNOSTIC_IS_ONLINE = "is_online"
 
 
 async def async_setup_entry(
@@ -62,7 +66,8 @@ class SharkVacuumEntity(CoordinatorEntity[SharkIqUpdateCoordinator], StateVacuum
     _attr_has_entity_name = True
     _attr_name = None
     _attr_supported_features = (
-        VacuumEntityFeature.FAN_SPEED
+        VacuumEntityFeature.CLEAN_AREA
+        | VacuumEntityFeature.FAN_SPEED
         | VacuumEntityFeature.PAUSE
         | VacuumEntityFeature.RETURN_HOME
         | VacuumEntityFeature.START
@@ -84,6 +89,7 @@ class SharkVacuumEntity(CoordinatorEntity[SharkIqUpdateCoordinator], StateVacuum
             manufacturer=SHARK,
             model=self.model,
             name=sharkiq.name,
+            serial_number=sharkiq.serial_number,
             sw_version=sharkiq.get_property_value(Properties.ROBOT_FIRMWARE_VERSION),
         )
 
@@ -190,6 +196,14 @@ class SharkVacuumEntity(CoordinatorEntity[SharkIqUpdateCoordinator], StateVacuum
         await self.sharkiq.async_clean_rooms(rooms_to_clean)
         await self.coordinator.async_refresh()
 
+    async def async_get_segments(self) -> list[Segment]:
+        """Return cleanable room segments."""
+        return [Segment(id=room, name=room) for room in (self.available_rooms or [])]
+
+    async def async_clean_segments(self, segment_ids: list[str], **kwargs: Any) -> None:
+        """Clean selected room segments."""
+        await self.async_clean_room(segment_ids, **kwargs)
+
     @property
     def fan_speed(self) -> str | None:
         """Return the current fan speed."""
@@ -238,4 +252,7 @@ class SharkVacuumEntity(CoordinatorEntity[SharkIqUpdateCoordinator], StateVacuum
             ATTR_LOW_LIGHT: self.low_light,
             ATTR_RECHARGE_RESUME: self.recharge_resume,
             ATTR_ROOMS: self.available_rooms,
+            ATTR_DIAGNOSTIC_OEM_MODEL: self.sharkiq.oem_model_number,
+            ATTR_DIAGNOSTIC_PROPERTIES_COUNT: len(self.sharkiq.properties_full),
+            ATTR_DIAGNOSTIC_IS_ONLINE: self.is_online,
         }
