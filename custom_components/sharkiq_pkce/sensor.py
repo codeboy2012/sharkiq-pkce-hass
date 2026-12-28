@@ -58,12 +58,11 @@ def _model(device: SharkIqVacuum) -> str | None:
     return device.vac_model_number or device.oem_model_number or None
 
 
-def _cleaning_statistics(device: SharkIqVacuum) -> str | None:
-    value = _property(device, Properties.CLEANING_STATISTICS)
-    if value is None:
-        return None
-    text = str(value)
-    return text[:255]
+def _error_message(device: SharkIqVacuum) -> str | None:
+    """Return the current error message, or a clear no-error state."""
+    if not device.error_code:
+        return "No error"
+    return device.error_text or f"Unknown error ({device.error_code})"
 
 
 def _reported(device: SharkIqVacuum, prop_name: str) -> bool:
@@ -229,7 +228,7 @@ SENSOR_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, An
         "error_message",
         "Error message",
         "mdi:alert-circle-outline",
-        lambda d: d.error_text,
+        _error_message,
         None,
         None,
         None,
@@ -279,28 +278,6 @@ SENSOR_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, An
         None,
         EntityCategory.DIAGNOSTIC,
         True,
-    ),
-    (
-        "nav_module_firmware",
-        "Navigation firmware",
-        "mdi:chip",
-        lambda d: _property(d, Properties.NAV_MODULE_FW_VERSION),
-        None,
-        None,
-        None,
-        EntityCategory.DIAGNOSTIC,
-        True,
-    ),
-    (
-        "cleaning_statistics",
-        "Cleaning statistics",
-        "mdi:chart-bar",
-        _cleaning_statistics,
-        None,
-        None,
-        None,
-        EntityCategory.DIAGNOSTIC,
-        False,
     ),
 )
 
@@ -406,31 +383,17 @@ OPTIONAL_SENSOR_SPECS: tuple[
         ),
     ),
     (
-        "GET_total_statistics",
+        Properties.NAV_MODULE_FW_VERSION.value,
         (
-            "total_statistics",
-            "Total statistics",
-            "mdi:chart-box-outline",
-            _raw_text("GET_total_statistics"),
+            "nav_module_firmware",
+            "Navigation firmware",
+            "mdi:chip",
+            lambda d: _property(d, Properties.NAV_MODULE_FW_VERSION),
             None,
             None,
             None,
             EntityCategory.DIAGNOSTIC,
-            False,
-        ),
-    ),
-    (
-        "GET_CleanRatioDetails",
-        (
-            "clean_ratio_details",
-            "Clean ratio details",
-            "mdi:chart-bar-stacked",
-            _raw_text("GET_CleanRatioDetails"),
-            None,
-            None,
-            None,
-            EntityCategory.DIAGNOSTIC,
-            False,
+            True,
         ),
     ),
 )
