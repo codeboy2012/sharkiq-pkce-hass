@@ -107,12 +107,14 @@ class SharkOptionalSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], SwitchEnt
         self,
         sharkiq: SharkIqVacuum,
         coordinator: SharkIqUpdateCoordinator,
-        spec: tuple[str, str, str],
+        spec: tuple[str, str, str, Any, Any],
     ) -> None:
         super().__init__(coordinator)
         self.sharkiq = sharkiq
-        prop_name, name, icon = spec
+        prop_name, name, icon, on_value, off_value = spec
         self._prop_name = prop_name
+        self._on_value = on_value
+        self._off_value = off_value
         self._pending = PendingValue()
         self._attr_unique_id = f"{sharkiq.serial_number}_{prop_name.lower()}"
         self._attr_name = name
@@ -140,13 +142,17 @@ class SharkOptionalSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], SwitchEnt
         return _truthy(self.sharkiq.get_property_value(self._prop_name))
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.sharkiq.async_set_property_value(self._prop_name, True)
-        self._pending.set(True)
+        await self.sharkiq.async_set_property_value(
+            self._prop_name, self._on_value
+        )
+        self._pending.set(self._on_value)
         await self.coordinator.async_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.sharkiq.async_set_property_value(self._prop_name, False)
-        self._pending.set(False)
+        await self.sharkiq.async_set_property_value(
+            self._prop_name, self._off_value
+        )
+        self._pending.set(self._off_value)
         await self.coordinator.async_refresh()
 
     def _handle_coordinator_update(self) -> None:
@@ -156,7 +162,21 @@ class SharkOptionalSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], SwitchEnt
         super()._handle_coordinator_update()
 
 
-OPTIONAL_SWITCH_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("LowLightMission", "Low light mission", "mdi:brightness-3"),
-    ("CleanUntilBatteryLow", "Clean until battery low", "mdi:battery-alert"),
+OPTIONAL_SWITCH_SPECS: tuple[tuple[str, str, str, Any, Any], ...] = (
+    ("LowLightMission", "Low light mission", "mdi:brightness-3", True, False),
+    (
+        "CleanUntilBatteryLow",
+        "Clean until battery low",
+        "mdi:battery-alert",
+        True,
+        False,
+    ),
+    ("button_sounds", "Button sounds", "mdi:volume-high", 1, 0),
+    (
+        "room_by_room_clean",
+        "Room-by-room clean",
+        "mdi:floor-plan",
+        True,
+        False,
+    ),
 )
