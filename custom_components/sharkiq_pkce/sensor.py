@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from typing import Any
 
@@ -144,6 +144,40 @@ def _raw_text(prop_name: str) -> Callable[[SharkIqVacuum], str | None]:
         return str(value)[:255]
 
     return _value
+
+
+def _report_derived(report: dict[str, Any]) -> dict[str, Any]:
+    """Add readable time fields to a raw cleaning report."""
+    fields = report.get("fields") or {}
+    started_epoch = None
+    raw_start = fields.get("1") if isinstance(fields, dict) else None
+    if isinstance(raw_start, list) and raw_start:
+        raw_start = raw_start[0]
+    if raw_start is not None:
+        try:
+            number = int(raw_start)
+            if 946684800 <= number <= 4102444800:
+                started_epoch = number
+        except (TypeError, ValueError):
+            pass
+    started_at = (
+        datetime.fromtimestamp(started_epoch, tz=timezone.utc).isoformat()
+        if started_epoch is not None
+        else None
+    )
+    report_epoch = report.get("timestamp_epoch")
+    elapsed_minutes = None
+    if (
+        isinstance(report_epoch, int)
+        and started_epoch is not None
+        and report_epoch >= started_epoch
+    ):
+        elapsed_minutes = round((report_epoch - started_epoch) / 60, 1)
+    return {
+        "started_at": started_at,
+        "elapsed_minutes": elapsed_minutes,
+        "fields": fields,
+    }
 
 
 def _warning_text(device: SharkIqVacuum) -> str | None:
@@ -308,16 +342,19 @@ class SharkCleanReportSensor(CoordinatorEntity[SharkIqUpdateCoordinator], Sensor
     def extra_state_attributes(self) -> dict[str, Any]:
         reports = getattr(self.sharkiq, "clean_reports", None) or []
         last = reports[0] if reports else {}
+        last_derived = _report_derived(last)
         return {
             "filename": last.get("filename"),
             "size": last.get("size"),
-            "fields": last.get("fields"),
+            "started_at": last_derived["started_at"],
+            "elapsed_minutes": last_derived["elapsed_minutes"],
+            "fields": last_derived["fields"],
             "history": [
                 {
                     "timestamp": report.get("timestamp"),
                     "filename": report.get("filename"),
                     "size": report.get("size"),
-                    "fields": report.get("fields"),
+                    **_report_derived(report),
                 }
                 for report in reports[:5]
             ],

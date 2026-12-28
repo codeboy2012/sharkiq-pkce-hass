@@ -143,7 +143,7 @@ async def _async_get_device_data(
                         ).lower()
                         if file_names:
                             if not any(
-                                requested.lower() in filename.lower()
+                                requested.lower() in haystack
                                 or filename.lower() == requested.lower()
                                 for requested in file_names
                             ):

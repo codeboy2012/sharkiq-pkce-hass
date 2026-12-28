@@ -338,26 +338,17 @@ class SharkFloorPlanImage(CoordinatorEntity[SharkIqUpdateCoordinator], ImageEnti
                 pixel_points = _pixel_polygon(points, min_x, min_y, max_x, max_y, img_w, img_h)
                 if len(pixel_points) < 3:
                     continue
+                has_edges = bool(edges or doors)
                 draw.polygon(
                     pixel_points,
-                    fill=(224, 236, 255, 255),
-                    outline=(*ROOM_COLOR, 220),
-                    width=2,
+                    fill=(232, 241, 255, 255) if has_edges else (224, 236, 255, 255),
+                    outline=(*ROOM_COLOR, 80 if has_edges else 220),
+                    width=1 if has_edges else 2,
                 )
                 xs = [p[0] for p in pixel_points]
                 ys = [p[1] for p in pixel_points]
                 labels.append((room_name, int(sum(xs) / len(xs)), int(sum(ys) / len(ys))))
             _draw_edges_scaled(draw, edges, doors, img_w, img_h, min_x, min_y, max_x, max_y)
-            for room_name, cx, cy in labels:
-                text_bbox = draw.textbbox((0, 0), room_name, font=font)
-                text_w = text_bbox[2] - text_bbox[0]
-                text_h = text_bbox[3] - text_bbox[1]
-                draw.text(
-                    (cx - text_w // 2, cy - text_h // 2),
-                    room_name,
-                    fill=(*ROOM_COLOR, 255),
-                    font=font,
-                )
             for zone in no_go_zones:
                 pixel_points = _pixel_polygon(
                     zone.get("points", []), min_x, min_y, max_x, max_y, img_w, img_h
@@ -370,6 +361,16 @@ class SharkFloorPlanImage(CoordinatorEntity[SharkIqUpdateCoordinator], ImageEnti
                 if hatch:
                     image = Image.alpha_composite(image, hatch)
                     draw = ImageDraw.Draw(image, "RGBA")
+            for room_name, cx, cy in labels:
+                text_bbox = draw.textbbox((0, 0), room_name, font=font)
+                text_w = text_bbox[2] - text_bbox[0]
+                text_h = text_bbox[3] - text_bbox[1]
+                draw.text(
+                    (cx - text_w // 2, cy - text_h // 2),
+                    room_name,
+                    fill=(*ROOM_COLOR, 255),
+                    font=font,
+                )
         else:
             _draw_edges_direct(
                 draw, edges, doors, img_w, img_h, min_x, min_y, max_x, max_y
