@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from datetime import datetime
 import json
 from typing import Any
 
@@ -19,6 +20,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
+from .helpers import supports_mop
 from .sharkiq_lib import OperatingModes, Properties, SharkIqVacuum
 
 OPERATING_MODE_NAMES = {
@@ -30,6 +32,15 @@ OPERATING_MODE_NAMES = {
     OperatingModes.MOP: "Mopping",
     OperatingModes.VACCUM_AND_MOP: "Vacuum and mopping",
 }
+ROBOT_STATUS_NAMES = {
+    0: "Normal",
+    1: "Cleaning",
+    2: "Returning",
+    3: "Paused",
+    4: "Exploring",
+    5: "Error",
+}
+RSSI_STATUS_NAMES = {0: "Good", 1: "Fair", 2: "Weak", 3: "Bad"}
 
 
 def _as_int(value: Any) -> int | None:
@@ -50,8 +61,56 @@ def _mode_name(value: Any) -> str | None:
     return OPERATING_MODE_NAMES.get(code, str(code))
 
 
-def _property(device: SharkIqVacuum, prop: Properties) -> Any:
+def _property(device: SharkIqVacuum, prop: Properties | str) -> Any:
     return device.get_property_value(prop)
+
+
+def _operating_mode(device: SharkIqVacuum) -> str | None:
+    """Return the readable operating mode, preferring charging as docked."""
+    if _property(device, Properties.CHARGING_STATUS):
+        return "Docked"
+    return _mode_name(_property(device, Properties.OPERATING_MODE))
+
+
+def _status_text(
+    device: SharkIqVacuum, prop_name: str, mapping: dict[Any, str] | None = None
+) -> str | None:
+    value = device.get_property_value(prop_name)
+    if value is None or value == "":
+        return None
+    if mapping:
+        code = _as_int(value)
+        if code is not None and code in mapping:
+            return mapping[code]
+        if value in mapping:
+            return mapping[value]
+    if isinstance(value, bool):
+        return "On" if value else "Off"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, separators=(",", ":"))[:255]
+    return str(value)[:255]
+
+
+def _robot_status_text(device: SharkIqVacuum) -> str | None:
+    return _status_text(device, "GET_robot_status", ROBOT_STATUS_NAMES)
+
+
+def _rssi_status_text(device: SharkIqVacuum) -> str | None:
+    return _status_text(device, "GET_rssi_status", RSSI_STATUS_NAMES)
+
+
+def _recharge_status_text(device: SharkIqVacuum) -> str | None:
+    value = device.get_property_value("Recharge_Resume_Status")
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return "On" if value else "Off"
+    text = str(value).strip().lower()
+    if text in {"0", "false", "off", "no", "inactive"}:
+        return "Off"
+    if text in {"1", "true", "on", "yes", "active"}:
+        return "On"
+    return str(value)[:255]
 
 
 def _model(device: SharkIqVacuum) -> str | None:
@@ -116,6 +175,11 @@ async def async_setup_entry(
             for prop_name, spec in OPTIONAL_SENSOR_SPECS
             if _reported(device, prop_name)
         )
+        for prop_name, spec in OPTIONAL_MOP_SENSOR_SPECS:
+            if supports_mop(device) and _reported(device, prop_name):
+                entities.append(SharkPropertySensor(device, coordinator, spec))
+        if getattr(device, "clean_reports", None):
+            entities.append(SharkCleanReportSensor(device, coordinator))
     async_add_entities(entities)
 
 
@@ -201,12 +265,71 @@ class SharkPropertySensor(CoordinatorEntity[SharkIqUpdateCoordinator], SensorEnt
         return self._value_fn(self.sharkiq)
 
 
+class SharkCleanReportSensor(CoordinatorEntity[SharkIqUpdateCoordinator], SensorEntity):
+    """Last cleaning report timestamp and history for a Shark vacuum."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Last clean report"
+    _attr_icon = "mdi:history"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(
+        self, sharkiq: SharkIqVacuum, coordinator: SharkIqUpdateCoordinator
+    ) -> None:
+        super().__init__(coordinator)
+        self.sharkiq = sharkiq
+        self._attr_unique_id = f"{sharkiq.serial_number}_last_clean_report"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, sharkiq.serial_number)},
+            manufacturer=SHARK,
+            model=_model(sharkiq),
+            name=sharkiq.name,
+            serial_number=sharkiq.serial_number,
+            sw_version=sharkiq.get_property_value(Properties.ROBOT_FIRMWARE_VERSION),
+        )
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success and self.coordinator.device_is_online(
+            self.sharkiq.serial_number
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        report = getattr(self.sharkiq, "last_clean_report", None)
+        if not report or not report.get("timestamp"):
+            return None
+        try:
+            return datetime.fromisoformat(str(report["timestamp"]))
+        except ValueError:
+            return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        reports = getattr(self.sharkiq, "clean_reports", None) or []
+        last = reports[0] if reports else {}
+        return {
+            "filename": last.get("filename"),
+            "size": last.get("size"),
+            "fields": last.get("fields"),
+            "history": [
+                {
+                    "timestamp": report.get("timestamp"),
+                    "filename": report.get("filename"),
+                    "size": report.get("size"),
+                    "fields": report.get("fields"),
+                }
+                for report in reports[:5]
+            ],
+        }
+
+
 SENSOR_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, Any, Any, Any, bool], ...] = (
     (
         "operating_mode",
         "Operating mode",
         "mdi:robot-vacuum",
-        lambda d: _mode_name(_property(d, Properties.OPERATING_MODE)),
+        _operating_mode,
         None,
         None,
         None,
@@ -304,7 +427,7 @@ OPTIONAL_SENSOR_SPECS: tuple[
             "robot_status",
             "Robot status",
             "mdi:robot-vacuum-variant",
-            _raw_text("GET_robot_status"),
+            _robot_status_text,
             None,
             None,
             None,
@@ -332,7 +455,7 @@ OPTIONAL_SENSOR_SPECS: tuple[
             "recharge_resume_status",
             "Recharge and resume status",
             "mdi:battery-sync-outline",
-            _raw_text("GET_recharge_resume_status"),
+            _recharge_status_text,
             None,
             None,
             None,
@@ -346,7 +469,7 @@ OPTIONAL_SENSOR_SPECS: tuple[
             "rssi_status",
             "Wi-Fi status",
             "mdi:wifi-check",
-            _raw_text("GET_rssi_status"),
+            _rssi_status_text,
             None,
             None,
             None,
@@ -389,6 +512,67 @@ OPTIONAL_SENSOR_SPECS: tuple[
             "Navigation firmware",
             "mdi:chip",
             lambda d: _property(d, Properties.NAV_MODULE_FW_VERSION),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "RunTimeCumulative",
+        (
+            "run_time_cumulative",
+            "Total run time",
+            "mdi:timer-outline",
+            _raw_text("RunTimeCumulative"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "RunTimeCycle",
+        (
+            "run_time_cycle",
+            "Run time this cycle",
+            "mdi:timer-sand",
+            _raw_text("RunTimeCycle"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "CleaningParameters",
+        (
+            "cleaning_parameters",
+            "Cleaning parameters",
+            "mdi:tune-variant",
+            _raw_text("CleaningParameters"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+)
+
+OPTIONAL_MOP_SENSOR_SPECS: tuple[
+    tuple[str, tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, Any, Any, Any, bool]], ...
+] = (
+    (
+        "water_level_status",
+        (
+            "water_level",
+            "Water level",
+            "mdi:water-outline",
+            _raw_text("water_level_status"),
             None,
             None,
             None,
