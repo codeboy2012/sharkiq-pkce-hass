@@ -1,5 +1,20 @@
-# Shark IQ (PKCE)
+# Shark IQ (PKCE) Fork
 
-Home Assistant integration for Shark IQ robot vacuums with **browser-based PKCE login** to bypass Shark's Auth0 captcha. Drop-in replacement for the built-in `sharkiq` integration for accounts hit by the `requires_verification` error.
+A community fork of [Shark IQ (PKCE)](https://github.com/sytone/sharkiq-pkce-hass) with support for older Ayla robots and newer Skegox robots.
 
-See the [README](https://github.com/sytone/sharkiq-pkce-hass#readme) for setup steps.
+## Features
+
+- Easy sign-in: normal email and password first; browser PKCE only when Shark asks for verification.
+- Vacuum control, fan speed, water flow, volume, and mission switches.
+- Room cleaning, maps, no-go zones, and a floor plan image.
+- Readable cleaning reports with start time, duration, cleaned area, and history.
+- Many sensors, binary sensors, buttons, events, and diagnostics.
+- Works on Home Assistant 2024.8 or newer.
+
+## Install
+
+Add `https://github.com/codeboy2012/sharkiq-pkce-hass` as a custom repository in HACS, select **Integration**, then install **Shark IQ (PKCE) Fork**.
+
+Read the full setup and troubleshooting guide in the [README](https://github.com/codeboy2012/sharkiq-pkce-hass#readme).
+
+The original MIT license and copyright are kept.

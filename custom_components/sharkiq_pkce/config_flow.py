@@ -3,13 +3,14 @@
 Two-step flow:
 
   1. ``user`` -- collect email/password/region and try the normal Auth0
-     password grant. If Auth0 says ``requires_verification`` or
-     ``too_many_attempts``, we stash the partial state and advance to step 2.
+     password grant once. If it succeeds, setup finishes without a browser.
+     If Auth0 says ``requires_verification`` or ``too_many_attempts``, we
+     advance to step 2. Other password errors stay on step 1.
   2. ``pkce`` -- show the user the ``https://login.sharkninja.com/authorize?...``
      URL to open in a browser. The user signs in there, copies the
-     resulting ``com.sharkninja.shark://...?code=...`` URL out of the
-     address bar (or DevTools), and pastes it back. We exchange the code
-     via PKCE, save the Auth0 refresh token, and create the entry.
+     resulting ``com.sharkninja.shark://...?code=...`` URL, and pastes it back.
+     We exchange the code via PKCE, save the Auth0 refresh token, and create
+     the entry.
 """
 
 from __future__ import annotations
@@ -61,8 +62,12 @@ PKCE_SCHEMA = vol.Schema({vol.Required(CONF_PKCE_REDIRECT): str})
 def _extract_code(value: str) -> str | None:
     """Pull the ``code`` query parameter out of a redirect URL (or accept a raw code)."""
     value = (value or "").strip().strip('"').strip("'")
+    if value.lower().startswith("location:"):
+        value = value.split(":", 1)[1].strip().strip('"').strip("'")
     if not value:
         return None
+    if value.startswith("code="):
+        return parse_qs(value).get("code", [None])[0]
     if value.startswith(("com.sharkninja.shark://", "http://", "https://")):
         parsed = urlparse(value)
         code = parse_qs(parsed.query).get("code", [None])[0]
@@ -87,10 +92,16 @@ def _make_api(hass: HomeAssistant, data: Mapping[str, Any]) -> AylaApi:
     )
 
 
-async def _try_password_grant(api: AylaApi) -> None:
-    """Try the normal password-grant sign-in once, with a timeout."""
+async def _try_password_sign_in(api: AylaApi) -> None:
+    """Try the normal password sign-in once, with a timeout.
+
+    Call the two steps directly so a bad password does not fall back to a
+    second Auth0 submission.
+    """
     async with asyncio.timeout(15):
-        await api.async_sign_in()
+        ayla_client = await api.ensure_session()
+        await api._password_grant_sign_in(ayla_client)  # noqa: SLF001
+        await api._ayla_token_sign_in(ayla_client)  # noqa: SLF001
 
 
 class SharkIqPkceConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -121,15 +132,31 @@ class SharkIqPkceConfigFlow(ConfigFlow, domain=DOMAIN):
             self._user_input = dict(user_input)
             self._api = _make_api(self.hass, user_input)
 
-            # Go straight to browser sign-in. This avoids Auth0 password
-            # verification failures and account lockouts.
-            return await self.async_step_pkce()
+            # Try the normal sign-in once. Move to the browser step only
+            # when Auth0 asks for verification; do not retry bad passwords.
+            try:
+                await _try_password_sign_in(self._api)
+            except SharkIqAuthError as err:
+                if self._api.requires_interactive_login:
+                    LOGGER.info(
+                        "Shark requires browser verification; continuing with PKCE"
+                    )
+                    return await self.async_step_pkce()
+                LOGGER.warning("Shark password sign-in failed: %s", err)
+                errors["base"] = "invalid_auth"
+            except (TimeoutError, aiohttp.ClientError):
+                errors["base"] = "cannot_connect"
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("Unexpected Shark password sign-in error")
+                errors["base"] = "unknown"
+            else:
+                return await self._async_finish_entry(self._user_input, self._api)
 
         return self.async_show_form(
             step_id="user", data_schema=USER_SCHEMA, errors=errors
         )
 
-    # -------- PKCE step --------
+    # -------- PKCE fallback step --------
 
     async def async_step_pkce(
         self, user_input: dict[str, str] | None = None

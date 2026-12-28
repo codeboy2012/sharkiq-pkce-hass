@@ -8,10 +8,10 @@
     "error": {
       "cannot_connect": "Failed to connect",
       "invalid_auth": "Invalid authentication",
-      "no_code": "Couldn't find a `code` parameter in the value you pasted. Paste the full `com.sharkninja.shark://...?code=...` URL, or just the value of the `code` parameter on its own.",
+      "no_code": "Could not find a `code` value. Paste the full `com.sharkninja.shark://...?code=...` URL, or just the code.",
       "unknown": "Unexpected error"
     },
-    "flow_title": "Add Shark IQ (PKCE) account",
+    "flow_title": "Add Shark IQ (PKCE) Fork account",
     "step": {
       "user": {
         "data": {
@@ -20,18 +20,18 @@
           "username": "Email"
         },
         "data_description": {
-          "region": "Shark IQ uses different services in the EU. Select your region to connect to the correct service for your account."
+          "region": "Shark uses different services in Europe and elsewhere. Select the region for your account."
         },
-        "description": "Sign in to your SharkClean account. If Shark's Auth0 captcha trips, you'll be asked to complete a one-time browser login."
+        "description": "Enter your SharkClean account. The integration tries normal sign-in first. If Shark asks for a captcha, you will get a simple browser sign-in step."
       },
       "pkce": {
         "data": {
-          "redirect_url": "Callback URL (or `code` value)"
+          "redirect_url": "Callback URL or code"
         },
         "data_description": {
-          "redirect_url": "Paste the full `com.sharkninja.shark://...?code=...&state=...` callback URL from your browser, or just the `code` value on its own."
+          "redirect_url": "Paste the full `com.sharkninja.shark://...?code=...` URL from your browser, or just the code. A copied `Location:` header also works."
         },
-        "description": "Shark's Auth0 service wants a one-time browser sign-in (captcha). Follow these steps **exactly**:\n\n**1.** Open this URL in a **private / incognito** browser window (so it can't reuse a stale Auth0 session):\n\n[Open Shark IQ sign-in]({pkce_url})\n\nOr copy/paste it manually:\n\n```\n{pkce_url}\n```\n\n**2.** Sign in with your SharkClean email + password and complete any captcha. **Important:** if you recently reset your password, you must first sign in successfully in the real SharkClean **mobile app** once to clear Auth0's *force-password-change* flag — otherwise this browser flow will bounce you to a *please return to the SharkClean app to change your password* screen.\n\n**3.** After you finish signing in, the browser will try to navigate to a URL starting with `com.sharkninja.shark://...`. It will fail to load, and the address bar often goes blank. Don't worry — the URL we need is still there:\n\n   - **Easy way:** if the address bar shows `com.sharkninja.shark://...?code=...&state=...`, just copy it from the address bar.\n   - **DevTools way (if the address bar is empty):**\n     1. Before clicking **Sign in**, press `F12` to open DevTools and switch to the **Network** tab.\n     2. Tick **Preserve log** so it doesn't clear on navigation.\n     3. Complete the sign-in.\n     4. In the Network tab, find the last request whose path is `/authorize/resume?...` (status **302**), or the very last request before the error page.\n     5. Click it → **Headers** → under **Response Headers**, copy the value of the `Location:` header. It starts with `com.sharkninja.shark://` and contains `?code=...&state=...`.\n\n**4.** Paste that URL into the box below (you can also paste just the `code` parameter value if you'd rather not paste the whole URL).\n\nOnce verified we'll cache the Auth0 refresh token, so future Home Assistant restarts skip this whole dance."
+        "description": "Shark asked for a browser sign-in for this account.\n\n1. Open [Shark sign-in]({pkce_url}) in a private browser window.\n2. Sign in with your SharkClean account and complete any captcha.\n3. After sign-in, the browser tries to open `com.sharkninja.shark://...` and fails. Copy that full URL from the address bar.\n4. If the address bar is empty, open Developer Tools (F12) > Network, turn on **Preserve log**, sign in again, find the last `authorize/resume` request with status **302**, and copy its **Location** response header.\n5. Paste the URL or just the code below.\n\nThe integration saves a refresh token. Later restarts do not need this browser step."
       },
       "reauth_confirm": {
         "data": {
@@ -39,7 +39,7 @@
           "region": "Region",
           "username": "Email"
         },
-        "description": "Sign in again to refresh credentials. If Auth0 demands verification you'll be guided through the browser login."
+        "description": "Sign in again to update the Shark account credentials. If Shark asks for a captcha, you will get the browser sign-in step."
       }
     }
   },
@@ -66,6 +66,24 @@
         }
       },
       "name": "Clean room"
+    },
+    "get_device_data": {
+      "description": "Returns safe device data for diagnostics. You can include selected property files as base64 data.",
+      "fields": {
+        "entity_id": {
+          "description": "Limit the result to one Shark entity. Leave empty for all Shark devices.",
+          "name": "Entity"
+        },
+        "include_files": {
+          "description": "Include selected property files as base64 data.",
+          "name": "Include files"
+        },
+        "file_names": {
+          "description": "File names or parts of file names to include when files are requested.",
+          "name": "File names"
+        }
+      },
+      "name": "Get device data"
     }
   }
 }
