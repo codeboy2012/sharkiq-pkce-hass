@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import importlib
+import importlib.util
 import pathlib
 import struct
 import sys
@@ -43,6 +44,11 @@ def _load_modules():
 
 
 API, DEVICE = _load_modules()
+
+REPORT_PATH = ROOT / "custom_components" / "sharkiq_pkce" / "report.py"
+_REPORT_SPEC = importlib.util.spec_from_file_location("sharkiq_report", REPORT_PATH)
+REPORT = importlib.util.module_from_spec(_REPORT_SPEC)
+_REPORT_SPEC.loader.exec_module(REPORT)
 
 
 def _make_device(name: str = "TestBot"):
@@ -157,6 +163,29 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(report["timestamp_epoch"], 1798426988)
         self.assertIsNotNone(report["timestamp"])
         self.assertEqual(report["fields"], {"1": 150})
+
+    def test_clean_report_readable_values(self):
+        report = {
+            "timestamp": "2026-12-24T01:04:01+00:00",
+            "timestamp_epoch": 1798074241,
+            "fields": {"1": 1798071936, "2": 38, "8": 1427},
+        }
+        derived = REPORT.derive_clean_report(report)
+        self.assertEqual(derived["started_at"], "2026-12-24T00:25:36+00:00")
+        self.assertEqual(derived["ended_at"], "2026-12-24T01:03:36+00:00")
+        self.assertEqual(derived["reported_at"], "2026-12-24T01:04:01+00:00")
+        self.assertEqual(derived["duration_minutes"], 38)
+        self.assertEqual(derived["duration"], "38 min")
+        self.assertEqual(derived["area_covered_m2"], 14.27)
+        self.assertEqual(derived["area_covered_sq_ft"], 153.6)
+        self.assertEqual(derived["area_covered"], "14.27 m² (154 sq ft)")
+        self.assertEqual(derived["fields"], report["fields"])
+
+    def test_clean_report_without_area_or_duration(self):
+        derived = REPORT.derive_clean_report({"fields": {"1": 1798426752}})
+        self.assertEqual(derived["duration_minutes"], None)
+        self.assertEqual(derived["area_covered_m2"], None)
+        self.assertEqual(derived["ended_at"], None)
 
     def test_property_aliases_and_power_mode(self):
         device = _make_device()
