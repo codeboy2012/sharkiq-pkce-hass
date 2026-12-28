@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
+import struct
 from typing import TYPE_CHECKING, Any
 
 from .const import AYLA_TO_SKEGOX_POWER, SKEGOX_TO_AYLA_POWER
@@ -13,6 +15,10 @@ if TYPE_CHECKING:
     from .skegox_api import SkegoxApi
 
 _LOGGER = logging.getLogger(__name__)
+
+_COORD_SCALE = 50.0 / 3.0
+_COORD_X_OFFSET = 134.5
+_COORD_Y_OFFSET = 203.5
 
 PROP_OPERATING_MODE = "GET_Operating_Mode"
 PROP_CHARGING_STATUS = "GET_Charging_Status"
@@ -69,8 +75,11 @@ class SkegoxDevice:
             self.properties_full[PROP_DEVICE_MODEL_NUMBER] = {"value": model}
         self._floor_id = ""
         self._rooms: list[str] = []
+        self._room_name_map: dict[str, str] = {}
+        self._mard_raw: dict[str, Any] | None = None
         self._has_areas_v3 = "AreasToClean_V3" in reported
         self._parse_room_list(reported)
+        self._sync_room_property()
 
     @property
     def serial_number(self) -> str:
@@ -103,6 +112,122 @@ class SkegoxDevice:
     @property
     def connection_status(self) -> str:
         return self._connection_status
+
+    @property
+    def floor_id(self) -> str:
+        return self._floor_id
+
+    @property
+    def rooms(self) -> list[str]:
+        return self._rooms
+
+    @property
+    def room_name_map(self) -> dict[str, str]:
+        return self._room_name_map
+
+    async def async_load_room_map(self) -> None:
+        """Load room names and floor ID from the device's map file, if present."""
+        try:
+            files = await self._api.list_property_files(self._snd)
+            names = [f.get("name", "") for f in files]
+            _LOGGER.debug("Skegox property files for %s: %s", self._name, names)
+            for candidate in ("MARD", "mard"):
+                data = await self._api.fetch_property_file(self._snd, candidate)
+                if data:
+                    self.load_mard(data)
+                    break
+            _LOGGER.debug(
+                "Skegox rooms for %s: floor=%s rooms=%s",
+                self._name,
+                self._floor_id,
+                self._rooms,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not load room map for %s: %s", self._name, err)
+
+    def load_mard(self, mard_body: bytes) -> None:
+        """Parse MARD map data and populate room names."""
+        try:
+            parsed = json.loads(mard_body.decode("utf-8"))
+            self._load_mard_json(parsed)
+            return
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            pass
+        try:
+            decoded = base64.b64decode(mard_body)
+            self._load_mard_protobuf(decoded)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("MARD for %s: not valid JSON or base64 protobuf: %s", self._name, err)
+
+    def _load_mard_json(self, parsed: dict[str, Any]) -> None:
+        """Parse MARD JSON format."""
+        self._mard_raw = parsed
+        name_map: dict[str, str] = {}
+        rooms: list[str] = []
+        for area in parsed.get("areas", []):
+            meta = area.get("area_meta_data", "") or ""
+            if not meta.startswith("UserRoom:"):
+                continue
+            robot_name = area.get("robot_room_name", "") or ""
+            user_name = area.get("user_room_name", "") or ""
+            if not robot_name and not user_name:
+                continue
+            display_name = user_name or robot_name
+            key = robot_name or display_name
+            name_map[key] = display_name
+            if display_name not in rooms:
+                rooms.append(display_name)
+        floor_id = parsed.get("floor_id")
+        if isinstance(floor_id, str) and floor_id:
+            self._floor_id = floor_id
+        if rooms:
+            self._rooms = rooms
+            self._room_name_map = name_map
+            self._sync_room_property()
+        _LOGGER.debug("MARD JSON for %s: floor=%s rooms=%s", self._name, self._floor_id, rooms)
+
+    def _load_mard_protobuf(self, data: bytes) -> None:
+        """Parse base64-decoded protobuf room data."""
+        pos = 0
+        tag, pos = _read_varint(data, pos)
+        if (tag >> 3) != 6:
+            _LOGGER.debug("Protobuf MARD for %s: expected field 6, got %d", self._name, tag >> 3)
+            return
+        length, pos = _read_varint(data, pos)
+        container = data[pos : pos + length]
+        name_map: dict[str, str] = {}
+        rooms: list[str] = []
+        cp = 0
+        while cp < len(container):
+            tag, cp = _read_varint(container, cp)
+            fn = tag >> 3
+            wt = tag & 7
+            if wt != 2:
+                cp = _skip_protobuf_field(container, cp, wt)
+                continue
+            field_len, cp = _read_varint(container, cp)
+            field_data = container[cp : cp + field_len]
+            cp += field_len
+            if fn == 3:
+                self._floor_id = field_data.decode("utf-8", errors="replace")
+            elif fn == 15:
+                room_name, points = _parse_room_protobuf(field_data)
+                if room_name:
+                    name_map[room_name] = room_name
+                    if room_name not in rooms:
+                        rooms.append(room_name)
+        if rooms:
+            self._rooms = rooms
+            self._room_name_map = name_map
+            self._mard_raw = {"floor_id": self._floor_id, "areas": []}
+            self._sync_room_property()
+        _LOGGER.debug("MARD protobuf for %s: floor=%s rooms=%s", self._name, self._floor_id, rooms)
+
+    def _sync_room_property(self) -> None:
+        """Expose parsed MARD rooms through the shared Robot_Room_List property."""
+        if self._rooms:
+            value = ":".join([self._floor_id, *self._rooms])
+            self.properties_full[PROP_ROBOT_ROOM_LIST] = {"value": value}
 
     def get_property_value(self, property_name: str | Any) -> Any:
         name = property_name.value if hasattr(property_name, "value") else property_name
@@ -188,3 +313,71 @@ class SkegoxDevice:
             self.properties_full[f"GET_{key}"] = val_obj if isinstance(val_obj, dict) else {"value": val_obj}
         self._has_areas_v3 = "AreasToClean_V3" in reported
         self._parse_room_list(reported)
+        self._sync_room_property()
+
+
+def _read_varint(data: bytes, pos: int) -> tuple[int, int]:
+    """Read a protobuf varint, returning (value, new_position)."""
+    result = 0
+    shift = 0
+    while pos < len(data):
+        byte = data[pos]
+        result |= (byte & 0x7F) << shift
+        pos += 1
+        if (byte & 0x80) == 0:
+            break
+        shift += 7
+    return result, pos
+
+
+def _skip_protobuf_field(data: bytes, pos: int, wt: int) -> int:
+    """Skip a protobuf field value based on wire type."""
+    if wt == 0:
+        _, pos = _read_varint(data, pos)
+    elif wt == 1:
+        pos += 8
+    elif wt == 5:
+        pos += 4
+    else:
+        raise ValueError(f"Unexpected wire type {wt}")
+    return pos
+
+
+def _transform_coord(x: float, y: float) -> tuple[float, float]:
+    """Transform protobuf grid coordinates to map coordinates."""
+    return (-_COORD_SCALE * x + _COORD_X_OFFSET, _COORD_SCALE * y + _COORD_Y_OFFSET)
+
+
+def _parse_room_protobuf(data: bytes) -> tuple[str, list[tuple[float, float]]]:
+    """Parse one room entry from a protobuf MARD file."""
+    rp = 0
+    room_name = ""
+    points: list[tuple[float, float]] = []
+    while rp < len(data):
+        tag, rp = _read_varint(data, rp)
+        fn = tag >> 3
+        wt = tag & 7
+        if wt != 2:
+            rp = _skip_protobuf_field(data, rp, wt)
+            continue
+        field_len, rp = _read_varint(data, rp)
+        field_data = data[rp : rp + field_len]
+        rp += field_len
+        if fn == 2:
+            room_name = field_data.decode("utf-8", errors="replace")
+        elif fn == 4:
+            pp = 0
+            while pp < len(field_data):
+                ptag, pp = _read_varint(field_data, pp)
+                pwt = ptag & 7
+                if pwt != 2:
+                    pp = _skip_protobuf_field(field_data, pp, pwt)
+                    continue
+                plen, pp = _read_varint(field_data, pp)
+                pdata = field_data[pp : pp + plen]
+                pp += plen
+                if len(pdata) >= 10:
+                    x_raw = struct.unpack("<f", pdata[1:5])[0]
+                    y_raw = struct.unpack("<f", pdata[6:10])[0]
+                    points.append(_transform_coord(x_raw, y_raw))
+    return room_name, points

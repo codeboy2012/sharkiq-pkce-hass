@@ -25,6 +25,7 @@ class SkegoxApi:
     def __init__(self, auth_manager: Any) -> None:
         self._auth = auth_manager
         self._session: aiohttp.ClientSession | None = None
+        self._property_file_cache: dict[str, tuple[list[dict[str, Any]], float]] = {}
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -141,6 +142,90 @@ class SkegoxApi:
             else:
                 devices.append(result)
         return devices
+
+    async def list_property_files(self, snd: str) -> list[dict[str, Any]]:
+        """List property files (maps, room data, etc.) for a device."""
+        if not self._auth.household_id:
+            raise SkegoxApiError("No household ID set")
+        path = (
+            f"/devicesEndUserController/{self._auth.household_id}"
+            f"/devices/{snd}/property-files"
+        )
+        try:
+            wrapper = await self._request("GET", path)
+            files = wrapper.get("files") if isinstance(wrapper, dict) else None
+            return files if isinstance(files, list) else []
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Skegox property-files list failed for %s: %s", snd, err)
+            return []
+
+    async def _get_property_files(self, snd: str) -> list[dict[str, Any]]:
+        """Return cached property files for a device."""
+        cached = self._property_file_cache.get(snd)
+        if cached and time.monotonic() - cached[1] < 300:
+            return cached[0]
+        files = await self.list_property_files(snd)
+        self._property_file_cache[snd] = (files, time.monotonic())
+        return files
+
+    async def fetch_property_file(self, snd: str, property_name: str) -> bytes | None:
+        """Fetch a file property's bytes using its presigned URL."""
+        if not self._auth.household_id:
+            raise SkegoxApiError("No household ID set")
+        all_files = await self._get_property_files(snd)
+        if not all_files:
+            _LOGGER.debug("No property files listed for %s", snd)
+            return None
+        matching: dict[str, Any] | None = None
+        prefix_match: dict[str, Any] | None = None
+        for file_info in all_files:
+            fname = file_info.get("name", "")
+            if fname == property_name:
+                matching = file_info
+                break
+            if prefix_match is None and fname.startswith(property_name):
+                prefix_match = file_info
+        if matching is None:
+            matching = prefix_match
+        if not matching:
+            _LOGGER.debug(
+                "Property file '%s' not found for %s. Available: %s",
+                property_name,
+                snd,
+                [f.get("name") for f in all_files],
+            )
+            return None
+        presigned = (
+            matching.get("presignedUrl")
+            or matching.get("url")
+            or matching.get("downloadUrl")
+        )
+        if not presigned:
+            _LOGGER.debug("No URL in file entry for %s/%s", snd, property_name)
+            return None
+        try:
+            session = await self._get_session()
+            async with session.get(
+                presigned, timeout=aiohttp.ClientTimeout(total=API_TIMEOUT)
+            ) as resp:
+                if resp.status >= 300:
+                    _LOGGER.debug(
+                        "Property file fetch for %s/%s returned %d",
+                        snd,
+                        property_name,
+                        resp.status,
+                    )
+                    return None
+                content = await resp.read()
+                _LOGGER.debug(
+                    "Fetched %s/%s: %d bytes", snd, property_name, len(content)
+                )
+                return content
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug(
+                "Property file fetch failed for %s/%s: %s", snd, property_name, err
+            )
+            return None
 
     async def set_desired_property(self, snd: str, property_name: str, value: Any) -> None:
         if not self._auth.household_id:
