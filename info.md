@@ -9,7 +9,7 @@ A community fork of [Shark IQ (PKCE)](https://github.com/sytone/sharkiq-pkce-has
 - Room cleaning, maps, no-go zones, and a floor plan image.
 - Readable cleaning reports with start time, duration, cleaned area, and history.
 - Many sensors, binary sensors, buttons, events, and diagnostics.
-- Works on Home Assistant 2024.8 or newer.
+- Works on Home Assistant 2024.10 or newer.
 
 ## Install
 
