@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
+from .helpers import property_reported
 from .sharkiq_lib import Properties, SharkIqVacuum
 
 
@@ -29,7 +30,13 @@ async def async_setup_entry(
     """Set up Shark IQ switches for a config entry."""
     coordinator = config_entry.runtime_data
     devices: Iterable[SharkIqVacuum] = coordinator.shark_vacs.values()
-    async_add_entities([SharkRechargeResumeSwitch(d, coordinator) for d in devices])
+    entities: list[SwitchEntity] = []
+    for device in devices:
+        entities.append(SharkRechargeResumeSwitch(device, coordinator))
+        for spec in OPTIONAL_SWITCH_SPECS:
+            if property_reported(device, spec[0]):
+                entities.append(SharkOptionalSwitch(device, coordinator, spec))
+    async_add_entities(entities)
 
 
 class SharkRechargeResumeSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], SwitchEntity):
@@ -76,3 +83,55 @@ class SharkRechargeResumeSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], Swi
         """Disable recharge and resume."""
         await self.sharkiq.async_set_property_value(Properties.RECHARGE_RESUME, False)
         await self.coordinator.async_refresh()
+
+
+class SharkOptionalSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], SwitchEntity):
+    """Optional boolean setting for a Shark vacuum."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        sharkiq: SharkIqVacuum,
+        coordinator: SharkIqUpdateCoordinator,
+        spec: tuple[str, str, str],
+    ) -> None:
+        super().__init__(coordinator)
+        self.sharkiq = sharkiq
+        prop_name, name, icon = spec
+        self._prop_name = prop_name
+        self._attr_unique_id = f"{sharkiq.serial_number}_{prop_name.lower()}"
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, sharkiq.serial_number)},
+            manufacturer=SHARK,
+            model=sharkiq.vac_model_number or sharkiq.oem_model_number,
+            name=sharkiq.name,
+            serial_number=sharkiq.serial_number,
+            sw_version=sharkiq.get_property_value(Properties.ROBOT_FIRMWARE_VERSION),
+        )
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success and self.coordinator.device_is_online(
+            self.sharkiq.serial_number
+        )
+
+    @property
+    def is_on(self) -> bool:
+        return _truthy(self.sharkiq.get_property_value(self._prop_name))
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.sharkiq.async_set_property_value(self._prop_name, True)
+        await self.coordinator.async_refresh()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.sharkiq.async_set_property_value(self._prop_name, False)
+        await self.coordinator.async_refresh()
+
+
+OPTIONAL_SWITCH_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("LowLightMission", "Low light mission", "mdi:brightness-3"),
+    ("CleanUntilBatteryLow", "Clean until battery low", "mdi:battery-alert"),
+)

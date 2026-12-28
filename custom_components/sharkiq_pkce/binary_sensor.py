@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
+from .helpers import supports_mop
 from .sharkiq_lib import Properties, SharkIqVacuum
 
 TRUTHY_STRINGS = {"1", "true", "on", "yes", "charging", "docked", "active", "online"}
@@ -62,11 +63,11 @@ async def async_setup_entry(
             SharkBinarySensor(device, coordinator, spec)
             for spec in BINARY_SENSOR_SPECS
         )
-        entities.extend(
-            SharkBinarySensor(device, coordinator, spec)
-            for prop_name, spec in OPTIONAL_BINARY_SENSOR_SPECS
-            if _reported(device, prop_name)
-        )
+        for prop_name, spec, needs_mop in OPTIONAL_BINARY_SENSOR_SPECS:
+            if needs_mop and not supports_mop(device):
+                continue
+            if _reported(device, prop_name):
+                entities.append(SharkBinarySensor(device, coordinator, spec))
         entities.append(SharkOnlineBinarySensor(device, coordinator))
     async_add_entities(entities)
 
@@ -194,7 +195,12 @@ BINARY_SENSOR_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Any], 
 )
 
 OPTIONAL_BINARY_SENSOR_SPECS: tuple[
-    tuple[str, tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, Any]], ...
+    tuple[
+        str,
+        tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, Any],
+        bool,
+    ],
+    ...
 ] = (
     (
         "GET_CleanUntilBatteryLow",
@@ -206,6 +212,7 @@ OPTIONAL_BINARY_SENSOR_SPECS: tuple[
             None,
             None,
         ),
+        False,
     ),
     (
         Properties.RECHARGING_TO_RESUME.value,
@@ -217,5 +224,54 @@ OPTIONAL_BINARY_SENSOR_SPECS: tuple[
             None,
             None,
         ),
+        False,
+    ),
+    (
+        "MissionComplete",
+        (
+            "mission_complete",
+            "Mission complete",
+            "mdi:flag-checkered",
+            _property_bool("MissionComplete"),
+            None,
+            None,
+        ),
+        False,
+    ),
+    (
+        "MopPlateAttached",
+        (
+            "mop_plate_attached",
+            "Mop pad attached",
+            "mdi:water-outline",
+            _property_bool("MopPlateAttached"),
+            None,
+            None,
+        ),
+        True,
+    ),
+    (
+        "WaterTankInstalled",
+        (
+            "water_tank_installed",
+            "Water tank attached",
+            "mdi:water-pump",
+            _property_bool("WaterTankInstalled"),
+            None,
+            None,
+        ),
+        True,
+    ),
+    (
+        "Water_Tank_Empty",
+        (
+            "water_tank_empty",
+            "Water tank empty",
+            "mdi:water-alert",
+            _property_bool("Water_Tank_Empty"),
+            None,
+            None,
+        ),
+        True,
     ),
 )

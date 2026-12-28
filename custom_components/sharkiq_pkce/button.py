@@ -11,6 +11,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
+from .helpers import supports_explore, supports_mop
 from .sharkiq_lib import OperatingModes, Properties, SharkIqVacuum
 
 
@@ -34,6 +35,18 @@ async def _find(device: SharkIqVacuum) -> None:
     await device.async_find_device()
 
 
+async def _explore(device: SharkIqVacuum) -> None:
+    await device.async_set_operating_mode(OperatingModes.EXPLORE)
+
+
+async def _mop(device: SharkIqVacuum) -> None:
+    await device.async_set_operating_mode(OperatingModes.MOP)
+
+
+async def _vacuum_and_mop(device: SharkIqVacuum) -> None:
+    await device.async_set_operating_mode(OperatingModes.VACCUM_AND_MOP)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: SharkIqConfigEntry,
@@ -47,6 +60,19 @@ async def async_setup_entry(
         entities.extend(
             SharkActionButton(device, coordinator, spec) for spec in BUTTON_SPECS
         )
+        if supports_explore(device):
+            entities.append(
+                SharkActionButton(
+                    device,
+                    coordinator,
+                    ("explore", "Explore", "mdi:map-search-outline", _explore),
+                )
+            )
+        if supports_mop(device):
+            entities.extend(
+                SharkActionButton(device, coordinator, spec)
+                for spec in MOP_BUTTON_SPECS
+            )
     async_add_entities(entities)
 
 
@@ -97,4 +123,9 @@ BUTTON_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Awaitable[Non
     ("stop", "Stop", "mdi:stop", _stop),
     ("dock", "Return to dock", "mdi:home-import-outline", _dock),
     ("find", "Find robot", "mdi:map-marker-radius", _find),
+)
+
+MOP_BUTTON_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Awaitable[None]]], ...] = (
+    ("mop", "Mop", "mdi:water-outline", _mop),
+    ("vacuum_and_mop", "Vacuum and mop", "mdi:water-plus-outline", _vacuum_and_mop),
 )
