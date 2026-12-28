@@ -10,7 +10,15 @@ from homeassistant.const import Platform
 LOGGER = logging.getLogger(__package__)
 
 API_TIMEOUT = 20
-PLATFORMS = [Platform.SENSOR, Platform.VACUUM]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.IMAGE,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.VACUUM,
+]
 DOMAIN = "sharkiq_pkce"
 SHARK = "Shark"
 UPDATE_INTERVAL = timedelta(seconds=30)

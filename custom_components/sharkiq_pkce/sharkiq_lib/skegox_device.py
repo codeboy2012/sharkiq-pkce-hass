@@ -76,10 +76,13 @@ class SkegoxDevice:
         self._floor_id = ""
         self._rooms: list[str] = []
         self._room_name_map: dict[str, str] = {}
+        self._room_polygons: dict[str, list[tuple[float, float]]] = {}
+        self._no_go_zones: list[dict[str, Any]] = []
         self._mard_raw: dict[str, Any] | None = None
         self._has_areas_v3 = "AreasToClean_V3" in reported
         self._parse_room_list(reported)
         self._sync_room_property()
+        _LOGGER.debug("Skegox properties for %s: %s", self._name, sorted(self.properties_full))
 
     @property
     def serial_number(self) -> str:
@@ -125,17 +128,20 @@ class SkegoxDevice:
     def room_name_map(self) -> dict[str, str]:
         return self._room_name_map
 
+    @property
+    def room_polygons(self) -> dict[str, list[tuple[float, float]]]:
+        return self._room_polygons
+
+    @property
+    def no_go_zones(self) -> list[dict[str, Any]]:
+        return self._no_go_zones
+
     async def async_load_room_map(self) -> None:
         """Load room names and floor ID from the device's map file, if present."""
         try:
             files = await self._api.list_property_files(self._snd)
             names = [f.get("name", "") for f in files]
             _LOGGER.debug("Skegox property files for %s: %s", self._name, names)
-            safe_entries = [
-                {k: v for k, v in f.items() if k not in ("presignedUrl", "url", "downloadUrl")}
-                for f in files
-            ]
-            _LOGGER.debug("Skegox property file entries for %s: %s", self._name, safe_entries)
             for candidate in ("MARD", "mard"):
                 data = await self._api.fetch_property_file(self._snd, candidate)
                 if data:
@@ -169,19 +175,37 @@ class SkegoxDevice:
         self._mard_raw = parsed
         name_map: dict[str, str] = {}
         rooms: list[str] = []
+        room_polygons: dict[str, list[tuple[float, float]]] = {}
+        no_go_zones: list[dict[str, Any]] = []
         for area in parsed.get("areas", []):
             meta = area.get("area_meta_data", "") or ""
-            if not meta.startswith("UserRoom:"):
-                continue
-            robot_name = area.get("robot_room_name", "") or ""
-            user_name = area.get("user_room_name", "") or ""
-            if not robot_name and not user_name:
-                continue
-            display_name = user_name or robot_name
-            key = robot_name or display_name
-            name_map[key] = display_name
-            if display_name not in rooms:
-                rooms.append(display_name)
+            points = _parse_points(area.get("points", []))
+            if meta.startswith("UserRoom:"):
+                robot_name = area.get("robot_room_name", "") or ""
+                user_name = area.get("user_room_name", "") or ""
+                if not robot_name and not user_name:
+                    continue
+                display_name = user_name or robot_name
+                key = robot_name or display_name
+                name_map[key] = display_name
+                if display_name not in rooms:
+                    rooms.append(display_name)
+                if points:
+                    room_polygons[display_name] = points
+            elif meta.startswith("UserNoGo:") and points:
+                uuid_val = meta.split(":", 1)[1] if ":" in meta else ""
+                no_go_zones.append(
+                    {
+                        "uuid": uuid_val,
+                        "points": points,
+                        "area_state": area.get("area_state", "blocking"),
+                    }
+                )
+        for zone in parsed.get("noGoZones", []) or []:
+            if isinstance(zone, dict):
+                points = _parse_points(zone.get("points", []))
+                if points:
+                    no_go_zones.append({"uuid": zone.get("uuid", ""), "points": points, "area_state": "blocking"})
         floor_id = parsed.get("floor_id")
         if isinstance(floor_id, str) and floor_id:
             self._floor_id = floor_id
@@ -189,7 +213,11 @@ class SkegoxDevice:
             self._rooms = rooms
             self._room_name_map = name_map
             self._sync_room_property()
-        _LOGGER.debug("MARD JSON for %s: floor=%s rooms=%s", self._name, self._floor_id, rooms)
+        if room_polygons:
+            self._room_polygons = room_polygons
+        if no_go_zones:
+            self._no_go_zones = no_go_zones
+        _LOGGER.debug("MARD JSON for %s: floor=%s rooms=%s no_go=%d", self._name, self._floor_id, rooms, len(no_go_zones))
 
     def _load_mard_protobuf(self, data: bytes) -> None:
         """Parse base64-decoded protobuf room data."""
@@ -221,6 +249,8 @@ class SkegoxDevice:
                     name_map[room_name] = room_name
                     if room_name not in rooms:
                         rooms.append(room_name)
+                    if points:
+                        self._room_polygons[room_name] = points
         if rooms:
             self._rooms = rooms
             self._room_name_map = name_map
@@ -351,6 +381,19 @@ def _skip_protobuf_field(data: bytes, pos: int, wt: int) -> int:
 def _transform_coord(x: float, y: float) -> tuple[float, float]:
     """Transform protobuf grid coordinates to map coordinates."""
     return (-_COORD_SCALE * x + _COORD_X_OFFSET, _COORD_SCALE * y + _COORD_Y_OFFSET)
+
+
+def _parse_points(raw_points: Any) -> list[tuple[float, float]]:
+    """Parse map polygon points from list or object format."""
+    points: list[tuple[float, float]] = []
+    if not isinstance(raw_points, list):
+        return points
+    for point in raw_points:
+        if isinstance(point, dict) and "x" in point and "y" in point:
+            points.append((float(point["x"]), float(point["y"])))
+        elif isinstance(point, (list, tuple)) and len(point) >= 2:
+            points.append((float(point[0]), float(point[1])))
+    return points
 
 
 def _parse_room_protobuf(data: bytes) -> tuple[str, list[tuple[float, float]]]:

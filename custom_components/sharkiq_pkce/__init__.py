@@ -129,7 +129,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SharkIqConfigEntry) -> b
         skegox_devices = [SkegoxDevice(skegox_api, raw) for raw in raw_devices]
         for device in skegox_devices:
             await device.async_load_room_map()
-            LOGGER.debug("Skegox map data for %s: %s", device.name, device._mard_raw)  # noqa: SLF001
         LOGGER.debug(
             "Found %d Shark IQ device(s) via Skegox: %s",
             len(skegox_devices), ", ".join(d.name for d in skegox_devices),
