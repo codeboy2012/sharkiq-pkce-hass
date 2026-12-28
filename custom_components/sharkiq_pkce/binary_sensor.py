@@ -203,30 +203,6 @@ OPTIONAL_BINARY_SENSOR_SPECS: tuple[
     ...
 ] = (
     (
-        "GET_CleanUntilBatteryLow",
-        (
-            "clean_until_battery_low",
-            "Clean until battery low",
-            "mdi:battery-alert",
-            _property_bool("GET_CleanUntilBatteryLow"),
-            None,
-            None,
-        ),
-        False,
-    ),
-    (
-        Properties.RECHARGING_TO_RESUME.value,
-        (
-            "recharging_to_resume",
-            "Recharging to resume",
-            "mdi:battery-clock-outline",
-            _property_bool(Properties.RECHARGING_TO_RESUME),
-            None,
-            None,
-        ),
-        False,
-    ),
-    (
         "MissionComplete",
         (
             "mission_complete",

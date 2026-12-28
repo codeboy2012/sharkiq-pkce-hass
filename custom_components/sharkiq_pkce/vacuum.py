@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ATTR_ROOMS, DOMAIN, LOGGER, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
+from .helpers import as_bool
 from .sharkiq_lib import OperatingModes, PowerModes, Properties, SharkIqVacuum
 
 OPERATING_STATE_MAP = {
@@ -141,7 +142,9 @@ class SharkVacuumEntity(CoordinatorEntity[SharkIqUpdateCoordinator], StateVacuum
     @property
     def activity(self) -> VacuumActivity | None:
         """Get the current vacuum state."""
-        if self.sharkiq.get_property_value(Properties.CHARGING_STATUS):
+        if as_bool(self.sharkiq.get_property_value(Properties.CHARGING_STATUS)) or as_bool(
+            self.sharkiq.get_property_value(Properties.DOCKED_STATUS)
+        ):
             return VacuumActivity.DOCKED
         op_mode = self.sharkiq.get_property_value(Properties.OPERATING_MODE)
         return OPERATING_STATE_MAP.get(op_mode)

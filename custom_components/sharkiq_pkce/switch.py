@@ -43,7 +43,7 @@ class SharkRechargeResumeSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], Swi
     """Recharge and resume setting for a Shark vacuum."""
 
     _attr_has_entity_name = True
-    _attr_name = "Recharge and resume"
+    _attr_name = "Recharge and resume (Extended clean)"
     _attr_icon = "mdi:battery-sync-outline"
 
     def __init__(
