@@ -171,12 +171,12 @@ OPTIONAL_SWITCH_SPECS: tuple[tuple[str, str, str, Any, Any], ...] = (
         True,
         False,
     ),
-    ("button_sounds", "Button sounds", "mdi:volume-high", 1, 0),
+    ("button_sounds", "Button sounds", "mdi:volume-high", True, 0),
     (
         "room_by_room_clean",
         "Room-by-room clean",
         "mdi:floor-plan",
-        True,
+        1,
         False,
     ),
 )
