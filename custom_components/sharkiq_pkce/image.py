@@ -334,17 +334,18 @@ class SharkFloorPlanImage(CoordinatorEntity[SharkIqUpdateCoordinator], ImageEnti
 
         if room_polygons or no_go_zones:
             labels: list[tuple[str, int, int]] = []
+            has_edges = bool(edges or doors)
             for room_name, points in room_polygons.items():
                 pixel_points = _pixel_polygon(points, min_x, min_y, max_x, max_y, img_w, img_h)
                 if len(pixel_points) < 3:
                     continue
-                has_edges = bool(edges or doors)
-                draw.polygon(
-                    pixel_points,
-                    fill=(232, 241, 255, 255) if has_edges else (224, 236, 255, 255),
-                    outline=(*ROOM_COLOR, 80 if has_edges else 220),
-                    width=1 if has_edges else 2,
-                )
+                if not has_edges:
+                    draw.polygon(
+                        pixel_points,
+                        fill=(224, 236, 255, 255),
+                        outline=(*ROOM_COLOR, 220),
+                        width=2,
+                    )
                 xs = [p[0] for p in pixel_points]
                 ys = [p[1] for p in pixel_points]
                 labels.append((room_name, int(sum(xs) / len(xs)), int(sum(ys) / len(ys))))
