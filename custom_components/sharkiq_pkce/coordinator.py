@@ -49,11 +49,16 @@ class SharkIqUpdateCoordinator(DataUpdateCoordinator[bool]):
         self._online_dsns: set[str] = set()
         skegox_list = list(skegox_devices or [])
         skegox_by_serial = {device.serial_number: device for device in skegox_list}
+        skegox_names = {device.name.casefold() for device in skegox_list if device.name}
         for device in skegox_list:
             self.shark_vacs[device.serial_number] = device
             self._skegox_dsns.add(device.serial_number)
         for device in shark_vacs:
             if device.serial_number in skegox_by_serial:
+                continue
+            if device.name and device.name.casefold() in skegox_names:
+                # Prefer the Skegox record when Ayla still lists a stale duplicate.
+                LOGGER.debug("Ignoring Ayla device %s because Skegox has the same name", device.name)
                 continue
             self.shark_vacs[device.serial_number] = device
             self._ayla_dsns.add(device.serial_number)
