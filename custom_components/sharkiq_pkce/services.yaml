@@ -11,3 +11,22 @@ clean_room:
       selector:
         area:
           multiple: true
+get_device_data:
+  fields:
+    entity_id:
+      required: false
+      example: "vacuum.neo"
+      selector:
+        entity:
+          integration: "sharkiq_pkce"
+    include_files:
+      required: false
+      default: false
+      selector:
+        boolean:
+    file_names:
+      required: false
+      example: "cleanreportfile1"
+      selector:
+        text:
+          multiple: true

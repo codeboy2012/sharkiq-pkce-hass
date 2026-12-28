@@ -2,6 +2,9 @@
   "services": {
     "clean_room": {
       "service": "mdi:robot-vacuum"
+    },
+    "get_device_data": {
+      "service": "mdi:database-eye-outline"
     }
   }
 }
