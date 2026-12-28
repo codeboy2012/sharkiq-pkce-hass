@@ -34,8 +34,14 @@ def _as_bool(value: Any) -> bool | None:
         return bool(value)
 
 
-def _property_bool(prop: Properties) -> Callable[[SharkIqVacuum], bool | None]:
+def _property_bool(prop: Properties | str) -> Callable[[SharkIqVacuum], bool | None]:
     return lambda device: _as_bool(device.get_property_value(prop))
+
+
+def _reported(device: SharkIqVacuum, prop_name: str) -> bool:
+    """Return True when the device has a non-empty value for a property."""
+    value = device.get_property_value(prop_name)
+    return value is not None and value != ""
 
 
 def _is_online(device: SharkIqVacuum, coordinator: SharkIqUpdateCoordinator) -> bool:
@@ -55,6 +61,11 @@ async def async_setup_entry(
         entities.extend(
             SharkBinarySensor(device, coordinator, spec)
             for spec in BINARY_SENSOR_SPECS
+        )
+        entities.extend(
+            SharkBinarySensor(device, coordinator, spec)
+            for prop_name, spec in OPTIONAL_BINARY_SENSOR_SPECS
+            if _reported(device, prop_name)
         )
         entities.append(SharkOnlineBinarySensor(device, coordinator))
     async_add_entities(entities)
@@ -187,5 +198,21 @@ BINARY_SENSOR_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Any], 
         _property_bool(Properties.EVACUATING),
         None,
         None,
+    ),
+)
+
+OPTIONAL_BINARY_SENSOR_SPECS: tuple[
+    tuple[str, tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, Any]], ...
+] = (
+    (
+        "GET_CleanUntilBatteryLow",
+        (
+            "clean_until_battery_low",
+            "Clean until battery low",
+            "mdi:battery-alert",
+            _property_bool("GET_CleanUntilBatteryLow"),
+            None,
+            None,
+        ),
     ),
 )

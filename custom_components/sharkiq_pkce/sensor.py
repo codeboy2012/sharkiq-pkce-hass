@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+import json
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -65,6 +66,40 @@ def _cleaning_statistics(device: SharkIqVacuum) -> str | None:
     return text[:255]
 
 
+def _reported(device: SharkIqVacuum, prop_name: str) -> bool:
+    """Return True when the device has a non-empty value for a property."""
+    value = device.get_property_value(prop_name)
+    return value is not None and value != ""
+
+
+def _raw_text(prop_name: str) -> Callable[[SharkIqVacuum], str | None]:
+    """Return a safe text value for an arbitrary device property."""
+
+    def _value(device: SharkIqVacuum) -> str | None:
+        value = device.get_property_value(prop_name)
+        if value is None or value == "":
+            return None
+        if isinstance(value, bool):
+            return "On" if value else "Off"
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, separators=(",", ":"))
+        return str(value)[:255]
+
+    return _value
+
+
+def _warning_text(device: SharkIqVacuum) -> str | None:
+    """Return the robot warning text."""
+    value = device.get_property_value("GET_warning")
+    if value is None or value == "":
+        return None
+    if value in (0, "0"):
+        return "No warning"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, separators=(",", ":"))[:255]
+    return str(value)[:255]
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: SharkIqConfigEntry,
@@ -77,6 +112,11 @@ async def async_setup_entry(
     for device in devices:
         entities.append(SharkBatterySensor(device, coordinator))
         entities.extend(SharkPropertySensor(device, coordinator, spec) for spec in SENSOR_SPECS)
+        entities.extend(
+            SharkPropertySensor(device, coordinator, spec)
+            for prop_name, spec in OPTIONAL_SENSOR_SPECS
+            if _reported(device, prop_name)
+        )
     async_add_entities(entities)
 
 
@@ -261,5 +301,136 @@ SENSOR_SPECS: tuple[tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, An
         None,
         EntityCategory.DIAGNOSTIC,
         False,
+    ),
+)
+
+OPTIONAL_SENSOR_SPECS: tuple[
+    tuple[str, tuple[str, str, str, Callable[[SharkIqVacuum], Any], Any, Any, Any, Any, bool]], ...
+] = (
+    (
+        "GET_warning",
+        (
+            "warning",
+            "Warning",
+            "mdi:alert-outline",
+            _warning_text,
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "GET_robot_status",
+        (
+            "robot_status",
+            "Robot status",
+            "mdi:robot-vacuum-variant",
+            _raw_text("GET_robot_status"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "GET_CleanRatio",
+        (
+            "clean_ratio",
+            "Clean ratio",
+            "mdi:percent-outline",
+            _raw_text("GET_CleanRatio"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "GET_recharge_resume_status",
+        (
+            "recharge_resume_status",
+            "Recharge and resume status",
+            "mdi:battery-sync-outline",
+            _raw_text("GET_recharge_resume_status"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "GET_rssi_status",
+        (
+            "rssi_status",
+            "Wi-Fi status",
+            "mdi:wifi-check",
+            _raw_text("GET_rssi_status"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "GET_CRCount",
+        (
+            "cr_count",
+            "Cleaning run count",
+            "mdi:counter",
+            _raw_text("GET_CRCount"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "GET_suction_power",
+        (
+            "suction_power",
+            "Suction power",
+            "mdi:fan",
+            _raw_text("GET_suction_power"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            True,
+        ),
+    ),
+    (
+        "GET_total_statistics",
+        (
+            "total_statistics",
+            "Total statistics",
+            "mdi:chart-box-outline",
+            _raw_text("GET_total_statistics"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            False,
+        ),
+    ),
+    (
+        "GET_CleanRatioDetails",
+        (
+            "clean_ratio_details",
+            "Clean ratio details",
+            "mdi:chart-bar-stacked",
+            _raw_text("GET_CleanRatioDetails"),
+            None,
+            None,
+            None,
+            EntityCategory.DIAGNOSTIC,
+            False,
+        ),
     ),
 )
