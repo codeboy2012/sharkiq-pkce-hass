@@ -131,6 +131,11 @@ class SkegoxDevice:
             files = await self._api.list_property_files(self._snd)
             names = [f.get("name", "") for f in files]
             _LOGGER.debug("Skegox property files for %s: %s", self._name, names)
+            safe_entries = [
+                {k: v for k, v in f.items() if k not in ("presignedUrl", "url", "downloadUrl")}
+                for f in files
+            ]
+            _LOGGER.debug("Skegox property file entries for %s: %s", self._name, safe_entries)
             for candidate in ("MARD", "mard"):
                 data = await self._api.fetch_property_file(self._snd, candidate)
                 if data:

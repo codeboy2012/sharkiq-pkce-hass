@@ -178,12 +178,13 @@ class SkegoxApi:
             return None
         matching: dict[str, Any] | None = None
         prefix_match: dict[str, Any] | None = None
+        match_fields = ("name", "propertyName", "property", "type", "fileType")
         for file_info in all_files:
-            fname = file_info.get("name", "")
-            if fname == property_name:
+            values = [str(file_info.get(field, "")) for field in match_fields]
+            if property_name in values:
                 matching = file_info
                 break
-            if prefix_match is None and fname.startswith(property_name):
+            if prefix_match is None and any(v.startswith(property_name) for v in values if v):
                 prefix_match = file_info
         if matching is None:
             matching = prefix_match
