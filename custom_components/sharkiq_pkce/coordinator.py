@@ -132,6 +132,7 @@ class SharkIqUpdateCoordinator(DataUpdateCoordinator[bool]):
                 if existing is not None:
                     self._ayla_dsns.discard(snd)
                 device = SkegoxDevice(self.skegox_api, raw)
+                await device.async_load_room_map()
                 self.shark_vacs[snd] = device
                 self._skegox_dsns.add(snd)
                 self._ayla_dsns.discard(snd)

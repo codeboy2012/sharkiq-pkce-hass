@@ -66,6 +66,24 @@
         }
       },
       "name": "Clean room"
+    },
+    "get_device_data": {
+      "description": "Returns safe device data for diagnostics. You can include selected property files as base64 data.",
+      "fields": {
+        "entity_id": {
+          "description": "Limit the result to one Shark entity. Leave empty for all Shark devices.",
+          "name": "Entity"
+        },
+        "include_files": {
+          "description": "Include selected property files as base64 data.",
+          "name": "Include files"
+        },
+        "file_names": {
+          "description": "File names or parts of file names to include when files are requested.",
+          "name": "File names"
+        }
+      },
+      "name": "Get device data"
     }
   }
 }

@@ -46,7 +46,7 @@ async def async_setup_entry(
 class SharkFanSpeedSelect(CoordinatorEntity[SharkIqUpdateCoordinator], SelectEntity):
     """Fan speed selector for a Shark vacuum."""
 
-    _attr_has_name = True
+    _attr_has_entity_name = True
     _attr_name = "Fan speed"
     _attr_icon = "mdi:fan"
     _attr_options = list(FAN_SPEEDS_MAP)

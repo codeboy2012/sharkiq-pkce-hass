@@ -41,6 +41,9 @@ ATTR_RECHARGE_RESUME = "recharge_and_resume"
 ATTR_DIAGNOSTIC_OEM_MODEL = "oem_model"
 ATTR_DIAGNOSTIC_PROPERTIES_COUNT = "properties_count"
 ATTR_DIAGNOSTIC_IS_ONLINE = "is_online"
+ATTR_CHARGING = "charging"
+ATTR_RECHARGING_TO_RESUME = "recharging_to_resume"
+ATTR_ROOMS_BY_FLOOR = "rooms_by_floor"
 
 
 async def async_setup_entry(
@@ -255,4 +258,9 @@ class SharkVacuumEntity(CoordinatorEntity[SharkIqUpdateCoordinator], StateVacuum
             ATTR_DIAGNOSTIC_OEM_MODEL: self.sharkiq.oem_model_number,
             ATTR_DIAGNOSTIC_PROPERTIES_COUNT: len(self.sharkiq.properties_full),
             ATTR_DIAGNOSTIC_IS_ONLINE: self.is_online,
+            ATTR_CHARGING: bool(
+                self.sharkiq.get_property_value(Properties.CHARGING_STATUS)
+            ),
+            ATTR_RECHARGING_TO_RESUME: self.recharging_to_resume,
+            ATTR_ROOMS_BY_FLOOR: getattr(self.sharkiq, "room_floor_map", {}) or {},
         }
