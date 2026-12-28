@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
 from .helpers import property_reported
+from .pending import PendingValue
 from .sharkiq_lib import Properties, SharkIqVacuum
 
 
@@ -52,6 +53,7 @@ class SharkRechargeResumeSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], Swi
         """Create a recharge and resume switch."""
         super().__init__(coordinator)
         self.sharkiq = sharkiq
+        self._pending = PendingValue()
         self._attr_unique_id = f"{sharkiq.serial_number}_recharge_resume"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, sharkiq.serial_number)},
@@ -72,17 +74,28 @@ class SharkRechargeResumeSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], Swi
     @property
     def is_on(self) -> bool:
         """Return whether recharge and resume is enabled."""
+        pending = self._pending.value
+        if pending is not None:
+            return _truthy(pending)
         return _truthy(self.sharkiq.get_property_value(Properties.RECHARGE_RESUME))
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable recharge and resume."""
         await self.sharkiq.async_set_property_value(Properties.RECHARGE_RESUME, True)
+        self._pending.set(True)
         await self.coordinator.async_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable recharge and resume."""
         await self.sharkiq.async_set_property_value(Properties.RECHARGE_RESUME, False)
+        self._pending.set(False)
         await self.coordinator.async_refresh()
+
+    def _handle_coordinator_update(self) -> None:
+        self._pending.clear_if_matches(
+            self.sharkiq.get_property_value(Properties.RECHARGE_RESUME)
+        )
+        super()._handle_coordinator_update()
 
 
 class SharkOptionalSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], SwitchEntity):
@@ -100,6 +113,7 @@ class SharkOptionalSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], SwitchEnt
         self.sharkiq = sharkiq
         prop_name, name, icon = spec
         self._prop_name = prop_name
+        self._pending = PendingValue()
         self._attr_unique_id = f"{sharkiq.serial_number}_{prop_name.lower()}"
         self._attr_name = name
         self._attr_icon = icon
@@ -120,15 +134,26 @@ class SharkOptionalSwitch(CoordinatorEntity[SharkIqUpdateCoordinator], SwitchEnt
 
     @property
     def is_on(self) -> bool:
+        pending = self._pending.value
+        if pending is not None:
+            return _truthy(pending)
         return _truthy(self.sharkiq.get_property_value(self._prop_name))
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.sharkiq.async_set_property_value(self._prop_name, True)
+        self._pending.set(True)
         await self.coordinator.async_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.sharkiq.async_set_property_value(self._prop_name, False)
+        self._pending.set(False)
         await self.coordinator.async_refresh()
+
+    def _handle_coordinator_update(self) -> None:
+        self._pending.clear_if_matches(
+            self.sharkiq.get_property_value(self._prop_name)
+        )
+        super()._handle_coordinator_update()
 
 
 OPTIONAL_SWITCH_SPECS: tuple[tuple[str, str, str], ...] = (

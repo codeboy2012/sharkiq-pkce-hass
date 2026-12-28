@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
 from .helpers import property_reported
+from .pending import PendingValue
 from .sharkiq_lib import Properties, SharkIqVacuum
 
 VOLUME_PROPERTY = "Robot_Volume_Setting"
@@ -53,6 +54,7 @@ class SharkVolumeNumber(CoordinatorEntity[SharkIqUpdateCoordinator], NumberEntit
     ) -> None:
         super().__init__(coordinator)
         self.sharkiq = sharkiq
+        self._pending = PendingValue()
         self._attr_unique_id = f"{sharkiq.serial_number}_volume"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, sharkiq.serial_number)},
@@ -69,18 +71,37 @@ class SharkVolumeNumber(CoordinatorEntity[SharkIqUpdateCoordinator], NumberEntit
             self.sharkiq.serial_number
         )
 
-    @property
-    def native_value(self) -> float | None:
-        value = self.sharkiq.get_property_value(VOLUME_PROPERTY)
+    @staticmethod
+    def _volume_from_value(value: object) -> int | None:
         if value is None or value == "":
             return None
         try:
-            volume = int(float(value))
+            return int(float(value))
         except (TypeError, ValueError):
+            return None
+
+    @property
+    def native_value(self) -> float | None:
+        pending = self._pending.value
+        if pending is not None:
+            return float(pending)
+        volume = self._volume_from_value(
+            self.sharkiq.get_property_value(VOLUME_PROPERTY)
+        )
+        if volume is None:
             return None
         return float(max(0, min(100, volume)))
 
     async def async_set_native_value(self, value: float) -> None:
         volume = int(round(max(0.0, min(100.0, value))))
         await self.sharkiq.async_set_property_value(VOLUME_PROPERTY, volume)
+        self._pending.set(volume)
         await self.coordinator.async_refresh()
+
+    def _handle_coordinator_update(self) -> None:
+        self._pending.clear_if_matches(
+            self._volume_from_value(
+                self.sharkiq.get_property_value(VOLUME_PROPERTY)
+            )
+        )
+        super()._handle_coordinator_update()

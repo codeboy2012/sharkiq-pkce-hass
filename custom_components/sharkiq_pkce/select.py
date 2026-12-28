@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, SHARK
 from .coordinator import SharkIqConfigEntry, SharkIqUpdateCoordinator
 from .helpers import property_reported, supports_mop
+from .pending import PendingValue
 from .sharkiq_lib import PowerModes, Properties, SharkIqVacuum
 
 FAN_SPEEDS_MAP = {
@@ -57,6 +58,7 @@ class SharkFanSpeedSelect(CoordinatorEntity[SharkIqUpdateCoordinator], SelectEnt
         """Create a fan speed select entity."""
         super().__init__(coordinator)
         self.sharkiq = sharkiq
+        self._pending = PendingValue()
         self._attr_unique_id = f"{sharkiq.serial_number}_fan_speed"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, sharkiq.serial_number)},
@@ -74,21 +76,32 @@ class SharkFanSpeedSelect(CoordinatorEntity[SharkIqUpdateCoordinator], SelectEnt
             self.sharkiq.serial_number
         )
 
-    @property
-    def current_option(self) -> str | None:
-        """Return the current fan speed."""
+    def _reported_option(self) -> str | None:
         value = self.sharkiq.get_property_value(Properties.POWER_MODE)
         try:
             return FAN_SPEEDS_REVERSE.get(PowerModes(int(value)))
         except (TypeError, ValueError):
             return FAN_SPEEDS_REVERSE.get(value)
 
+    @property
+    def current_option(self) -> str | None:
+        """Return the current fan speed."""
+        pending = self._pending.value
+        if pending is not None:
+            return pending
+        return self._reported_option()
+
     async def async_select_option(self, option: str) -> None:
         """Set the fan speed."""
         await self.sharkiq.async_set_property_value(
             Properties.POWER_MODE, FAN_SPEEDS_MAP[option]
         )
+        self._pending.set(option)
         await self.coordinator.async_refresh()
+
+    def _handle_coordinator_update(self) -> None:
+        self._pending.clear_if_matches(self._reported_option())
+        super()._handle_coordinator_update()
 
 
 class SharkFlowModeSelect(CoordinatorEntity[SharkIqUpdateCoordinator], SelectEntity):
@@ -104,6 +117,7 @@ class SharkFlowModeSelect(CoordinatorEntity[SharkIqUpdateCoordinator], SelectEnt
     ) -> None:
         super().__init__(coordinator)
         self.sharkiq = sharkiq
+        self._pending = PendingValue()
         self._attr_unique_id = f"{sharkiq.serial_number}_flow_mode"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, sharkiq.serial_number)},
@@ -120,8 +134,7 @@ class SharkFlowModeSelect(CoordinatorEntity[SharkIqUpdateCoordinator], SelectEnt
             self.sharkiq.serial_number
         )
 
-    @property
-    def current_option(self) -> str | None:
+    def _reported_option(self) -> str | None:
         value = self.sharkiq.get_property_value("Flow_Mode")
         if value is None or value == "":
             value = self.sharkiq.get_property_value("Default_Flow_Mode")
@@ -138,6 +151,18 @@ class SharkFlowModeSelect(CoordinatorEntity[SharkIqUpdateCoordinator], SelectEnt
         except (TypeError, ValueError):
             return None
 
+    @property
+    def current_option(self) -> str | None:
+        pending = self._pending.value
+        if pending is not None:
+            return pending
+        return self._reported_option()
+
     async def async_select_option(self, option: str) -> None:
         await self.sharkiq.async_set_property_value("Flow_Mode", FLOW_MODES_MAP[option])
+        self._pending.set(option)
         await self.coordinator.async_refresh()
+
+    def _handle_coordinator_update(self) -> None:
+        self._pending.clear_if_matches(self._reported_option())
+        super()._handle_coordinator_update()
